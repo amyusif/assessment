@@ -1,0 +1,138 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    
+    function isAdmin() {
+      return isAuthenticated() && getUserData().role == 'admin';
+    }
+    
+    function isTutor() {
+      return isAuthenticated() && getUserData().role == 'tutor';
+    }
+    
+    function isViewer() {
+      return isAuthenticated() && getUserData().role == 'viewer';
+    }
+    
+    function belongsToSameSchool(schoolId) {
+      return isAuthenticated() && getUserData().schoolId == schoolId;
+    }
+    
+    function isTutorOfClass(classId) {
+      return isTutor() && classId in getUserData().assignedClassIds;
+    }
+    
+    // Users collection
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid == userId || 
+        isAdmin()
+      );
+      allow create: if isAdmin();
+      allow update: if isAuthenticated() && (
+        request.auth.uid == userId || 
+        isAdmin()
+      );
+      allow delete: if isAdmin();
+    }
+    
+    // Schools collection
+    match /schools/{schoolId} {
+      allow read: if belongsToSameSchool(schoolId);
+      allow write: if isAdmin() && belongsToSameSchool(schoolId);
+    }
+    
+    // Classes collection
+    match /classes/{classId} {
+      allow read: if isAuthenticated() && (
+        belongsToSameSchool(resource.data.schoolId) ||
+        isTutorOfClass(classId)
+      );
+      allow create, update, delete: if isAdmin();
+    }
+    
+    // Students collection
+    match /students/{studentId} {
+      allow read: if isAuthenticated() && belongsToSameSchool(resource.data.schoolId);
+      allow create, update, delete: if isAdmin() || (
+        isTutor() && isTutorOfClass(resource.data.classId)
+      );
+    }
+    
+    // Subjects collection
+    match /subjects/{subjectId} {
+      allow read: if isAuthenticated() && belongsToSameSchool(resource.data.schoolId);
+      allow create, update, delete: if isAdmin();
+    }
+    
+    // Assessments collection
+    match /assessments/{assessmentId} {
+      allow read: if isAuthenticated() && belongsToSameSchool(resource.data.schoolId);
+      allow create, update, delete: if isAdmin() || (
+        isTutor() && isTutorOfClass(resource.data.classId)
+      );
+    }
+    
+    // Marks collection
+    match /marks/{markId} {
+      allow read: if isAuthenticated() && belongsToSameSchool(resource.data.schoolId);
+      allow create, update: if isAdmin() || (
+        isTutor() && request.auth.uid == request.resource.data.enteredBy
+      );
+      allow delete: if isAdmin();
+    }
+    
+    // Results collection - Read-only for users, written by Cloud Functions
+    match /results/{resultId} {
+      allow read: if isAuthenticated() && belongsToSameSchool(resource.data.schoolId);
+      allow write: if false; // Only Cloud Functions can write
+    }
+    
+    // Analytics collection - Read-only for users, written by Cloud Functions
+    match /analytics/{analyticsId} {
+      allow read: if isAuthenticated() && belongsToSameSchool(resource.data.schoolId);
+      allow write: if false; // Only Cloud Functions can write
+    }
+    
+    // Guardians collection
+    match /guardians/{guardianId} {
+      allow read: if isAuthenticated() && belongsToSameSchool(resource.data.schoolId);
+      allow create, update, delete: if isAdmin() || isTutor();
+    }
+    
+    // Messages collection
+    match /messages/{messageId} {
+      allow read: if isAuthenticated() && belongsToSameSchool(resource.data.schoolId);
+      allow create: if isAdmin() || isTutor();
+      allow update, delete: if isAdmin();
+    }
+    
+    // Settings collection
+    match /settings/{settingsId} {
+      allow read: if isAuthenticated() && belongsToSameSchool(resource.data.schoolId);
+      allow write: if isAdmin();
+    }
+    
+    // Audit logs collection
+    match /audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false; // Only Cloud Functions can write
+    }
+    
+    // Subscriptions collection
+    match /subscriptions/{subscriptionId} {
+      allow read: if isAdmin() && belongsToSameSchool(resource.data.schoolId);
+      allow write: if false; // Only Cloud Functions or admin SDK can write
+    }
+  }
+}
